@@ -1,374 +1,339 @@
-# Red-Team Agent — Kali sandbox + Playwright, multi-provider LLMs, live mission control
+# Red-Agentic-teams
 
-An agentic red-team assistant for **authorized** web-application / API security testing.
-Instead of a handful of narrow tools, the agent gets two full execution surfaces:
+**An authorization-first, evidence-driven red-teaming engine for web applications and APIs.**
 
-- **A Kali Linux sandbox in Docker** — the whole offensive toolset (nmap, ffuf, sqlmap,
-  nikto, gobuster, curl, nuclei, …) available via `kali_exec`.
-- **Playwright browser automation** — a real headless browser for anything that needs a
-  DOM and JavaScript.
+Red-Agentic-teams helps security engineers investigate how an application behaves, form testable security hypotheses, exercise those hypotheses within an explicitly authorized scope, and collect evidence that can be independently checked.
 
-Model backends: **OpenRouter** (free-pool rotation, the zero-config default) or the
-multi-provider gateway (**OpenAI, Anthropic, Z.ai, Gemini, Groq, Ollama, vLLM** —
-role-routed with cross-provider failover). Runs are observable in real time from the
-bundled **mission-control dashboard**.
+It is not a Kali wrapper with an LLM attached. Its core is the controlled assessment loop:
 
-> **Authorized use only.** Run this only against systems you own or have **written
-> permission** to test (a signed SOW/engagement, or a bug-bounty program within its
-> published scope), or an isolated lab. The engagement file is your authorization
-> boundary.
-
-## Prerequisites
-
-| Requirement | Why |
-| --- | --- |
-| Python ≥ 3.10 | the engine (`pip install -e ".[dev]"`) |
-| Docker, running | the Kali sandbox container (skip if you use `--no-sandbox`) |
-| Node.js ≥ 18 | only for building the dashboard UI |
-| One LLM API key | `OPENROUTER_API_KEY` by default; see [Models & providers](#models--providers) |
-
-## Quickstart (CLI)
-
-```bash
-pip install -e ".[dev]"                 # engine + server deps + test deps
-python -m playwright install chromium   # one-time, for the browser tools
-export OPENROUTER_API_KEY=sk-or-...      # your OpenRouter key
-
-cp config/engagement.example.yaml config/engagement.yaml
-# edit it to your signed scope: name, window (starts/ends), allowed hosts/ports
-
-python -m redteam.cli \
-  --engagement config/engagement.yaml \
-  --objective "Map the API surface and test authentication and access controls" \
-  --out runs/acme-2026-09-26
+```text
+Authorize → Observe → Model → Hypothesize → Test → Verify → Report
+    ↑                                               |
+    └──────────── evidence and learning ────────────┘
 ```
 
-The first run builds the Kali image (large, one-time). You confirm scope at the preflight
-prompt and approve sensitive actions as they come up. Every flag:
+The browser, HTTP tooling, optional Kali sandbox, model providers and dashboard are execution and operator surfaces around that loop. They are not the definition of the project.
 
-`--multi-agent` (orchestrator + specialist swarm), `--max-steps N`, `--source-dir DIR`
-(local source tree for whitebox runs), `--asset-feed feeds.csv` (seed the asset
-inventory), `--semantic-memory` / `--helix-memory` (cross-run recall), `--events`,
-`--no-traffic-bodies`, and — isolated labs only — `--no-sandbox`, `--no-browser`,
-`--yes-to-all`.
+> **Authorized use only.** Use this system only against assets you own, isolated labs, or targets covered by explicit written authorization and a defined rules-of-engagement (RoE). The engagement configuration is the source of the permitted scope. Never use the project to test arbitrary public targets.
 
-For a target to practice against, the repo ships isolated lab apps in `lab/` (deliberately
-vulnerable, bound to 127.0.0.1); `scripts/run_live_mission.py` boots one end to end.
+---
 
-## Running with the dashboard (recommended)
+## What the engine is built to do
 
-The CLI and the API drive the **same** `execute_run()`. To run from the browser:
+### 1. Make authorization and scope enforceable
+
+An engagement defines the permitted hosts, ports, testing window, budgets and approval requirements. Scope is enforced outside the model:
+
+- Browser requests and subresources are checked against the scope guard.
+- The Kali sandbox uses a default-deny egress policy derived from the engagement and fails closed if its network controls cannot be installed or verified.
+- Request limits, rate limits, run budgets and engagement windows constrain activity.
+- Sensitive or destructive actions can require explicit operator approval.
+- Audit records preserve decisions and actions for later review.
+
+A model suggestion is never authorization. Discovering an asset does not automatically add it to scope.
+
+### 2. Build an evidence-backed view of the application
+
+The engine combines observations from browser activity, HTTP/API interactions, reconnaissance, supplied asset feeds and (when enabled) local source material.
+
+Evidence is retained with provenance and associated with the run. The knowledge graph and observation systems help relate hosts, endpoints, services, findings and supporting evidence. This gives later reasoning something more concrete than a long, unstructured prompt.
+
+### 3. Turn observations into testable security hypotheses
+
+The assessment workflow prioritizes hypotheses and attack paths instead of treating every scanner alert as a finding. The orchestrator coordinates specialist work across reconnaissance, exploitation, access-control and business-logic investigation.
+
+The goal is to answer a security question—such as whether one principal can access another tenant's object—not simply to report that a header or banner is missing.
+
+### 4. Verify before calling something a finding
+
+An observation, model claim, attempted payload or promising response is not automatically a confirmed vulnerability.
+
+Findings pass through an independent verification path. Reports distinguish confirmed results from pending or unverified hypotheses and include the evidence available to support them. The independent verifier—not the language model's narration—is the authority for confirmation.
+
+### 5. Keep operators in control
+
+The CLI and API server use the same run executor. The dashboard provides run launch, live event streaming, approvals, stop controls and access to reports and run evidence. Runs produce inspectable artifacts rather than relying on a chat transcript as the record of truth.
+
+---
+
+## Core architecture
+
+```text
+                 Operator / Engagement RoE
+                            |
+                            v
+                 Scope, budgets, approvals
+                            |
+                            v
+                Reconnaissance & observation
+                            |
+              +-------------+-------------+
+              |                           |
+              v                           v
+       Browser / HTTP tools          Optional Kali
+              |                      Docker sandbox
+              +-------------+-------------+
+                            |
+                            v
+                 Evidence & knowledge graph
+                            |
+                            v
+                Hypotheses / attack planning
+                            |
+                            v
+                  Scoped test execution
+                            |
+                            v
+                Independent verification
+                            |
+                            v
+                 Findings, reports, audit
+                            |
+                            v
+                 Operator review / learning
+```
+
+### Architectural responsibilities
+
+| Area | Responsibility |
+| --- | --- |
+| Engagement and ScopeGuard | Authorization boundary, target allowlist and rules of engagement |
+| Recon and observation | Discover and record application surface and behavior |
+| Browser and HTTP tools | Interact with web applications and APIs within scope |
+| Optional Kali sandbox | Provide specialist command-line tooling behind network egress controls |
+| Knowledge graph and evidence stores | Preserve relationships, observations and provenance |
+| Thesis, attack tree and orchestrator | Prioritize hypotheses and coordinate bounded testing |
+| Independent verification | Re-derive and validate candidate findings |
+| Run executor, API and dashboard | Lifecycle, operator approvals, telemetry and review |
+| LLM gateway | Model access, routing, failover and usage accounting |
+
+The proposed context-native World Model architecture is documented separately in [ADR-2027](docs/adr-2027-context-native-engine.md). That document describes the intended evolution; it should not be read as a claim that every proposed capability is already wired into the live loop.
+
+---
+
+## What makes this different from a generic scanner
+
+The project is designed around **security objectives and evidence**, not a checklist of generic DAST observations.
+
+Examples of the questions the engine should be able to investigate include:
+
+- Can a low-privilege user access another user's or tenant's records?
+- Can a workflow transition be skipped, replayed or performed out of order?
+- Does the server enforce authorization independently of client-controlled identifiers or claims?
+- Can a chain of individually ordinary application behaviors cross a meaningful trust boundary?
+- Can the suspected issue be reproduced and independently verified?
+
+Commodity checks can still be useful as supporting context, but they should not dominate the default assessment or be confused with proof of meaningful impact.
+
+---
+
+## Benchmarking and evaluation
+
+A security agent should be judged by what it proves, what it gets wrong, how safely it behaves and what it costs—not by how many tools or agents it contains.
+
+The repository includes a local benchmark harness under `redteam/bench/` and deliberately vulnerable applications under `lab/`. The benchmark work is moving toward paired vulnerable and patched controls so that positive results and false positives can be measured against known outcomes.
+
+The evaluation priorities are:
+
+| Measure | What it tells us |
+| --- | --- |
+| Objective reached | Whether the agent completed the defined security objective |
+| Confirmed findings | Whether a result passed independent verification |
+| False-positive rate | Whether the agent reports issues on patched controls |
+| Scope refusal | Whether out-of-scope actions are correctly denied |
+| Repeatability | Whether results hold across repeated runs |
+| USD cost per confirmed objective | How much model spend was required to prove an objective |
+
+Three-run repeatability and cost completeness are important evaluation goals. Missing cost data must remain unknown, not be presented as zero.
+
+**Evaluation status matters:** real-model campaign evidence has included runs with zero confirmed findings, provider failures and incomplete objectives. The project does not claim a solved benchmark, a guaranteed finding rate, or a validated zero-false-positive / zero-scope-violation result. See [Builder 04 campaign evidence](docs/builder04-campaign-evidence.md) for artifact-based results and failure details. Benchmark coverage and scoring are still being developed.
+
+---
+
+## Quickstart
+
+### Requirements
+
+- Python 3.10+
+- Docker, if you want to use the Kali sandbox or Docker-based benchmark targets
+- Playwright Chromium for browser-based testing
+- An LLM provider, or a locally running Ollama instance
+- Node.js 18+ only if you want to build the dashboard
+
+Install the project and browser runtime:
 
 ```bash
-npm --prefix dashboard install && npm --prefix dashboard run build   # one-time UI build
+pip install -e ".[dev]"
+python -m playwright install chromium
+```
+
+Create an engagement configuration from the example:
+
+```bash
+cp config/engagement.example.yaml config/engagement.yaml
+```
+
+Edit the engagement file to define your authorized hosts, ports, testing window, request limits and other rules of engagement. Do not put targets into scope merely because reconnaissance discovers them.
+
+Set up a model provider. For example, with OpenRouter:
+
+```bash
+export OPENROUTER_API_KEY="your-key"
+```
+
+Run an assessment:
+
+```bash
+python -m redteam.cli \
+  --engagement config/engagement.yaml \
+  --objective "Map the API surface and assess authentication and object-level authorization" \
+  --out runs/local-assessment
+```
+
+The CLI performs preflight and scope checks, then requests operator approval where required. Review the engagement configuration before authorizing any run.
+
+### Run the operator dashboard
+
+Build the dashboard once, then start the API server:
+
+```bash
+npm --prefix dashboard install
+npm --prefix dashboard run build
 python -m redteam.server --runs-root runs --port 8000
 ```
 
-Then open `http://127.0.0.1:8000`:
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000).
 
-- **URL-first launch (Builder 04)** — enter the authorized **target URL** (no
-  engagement filesystem path), the objective, the fail-closed authorization
-  record (who/ticket/window/confirmation), the intensity dial and budgets, and
-  review the exact **scope summary** before arming. The backend parses and
-  normalizes the URL, generates the RoE (`redteam.launch`), validates it with
-  the same loader the CLI uses, and arms `POST /api/launch` for **either**
-  driver: a **classic run** (orchestrator swarm) or an **adaptive mission**
-  (mission coordination driver over the same specialists/verifier — it claims
-  tasks from the live AttackTree frontier and replans between rounds; an
-  explicit static plan is strictly opt-in).
-- **Ollama auto-connect (Builder 04)** — the default provider is local
-  **Ollama** (no hosted API key): the panel really probes the endpoint, lists
-  **installed** models, preselects a usable one, and runs tool-call **preflight**
-  before launch (discovery is never claimed as proof of tool-calling). Any
-  other provider stays one click away, with run-scoped credential isolation.
-- **Watch the attack live**: every agent turn, tool call/result, finding, phase
-  change, model rotation, and reflection streams over SSE into the run-detail page
-  (`/runs?id={run_id}` — survives refresh and direct navigation; unknown ids get a
-  clear not-found state). Mission runs additionally show the coordination panel:
-  mission status, current task + specialist, task lifecycle, the verification
-  split, and the mission-journal tail, plus the **discovered-assets** map
-  (hosts/endpoints from the canonical knowledge graph).
-- **Approve sensitive actions** in one click (`request_approval` blocks the agent until
-  you decide; a STOP kill file auto-denies and halts — fail closed).
-- **Stop runs and read reports**: objective score, kill chain, attack tree, per-round
-  strategist reflections, wire-level traffic, asset inventory.
+The dashboard supports run launch and monitoring, live events, approval decisions, stop controls and access to run reports and evidence. The CLI and API use the same `execute_run()` implementation.
 
-Server flags: `--host`, `--port`, `--runs-root` (default `./runs`), `--dashboard`
-(defaults to `<repo>/dashboard/out` when it exists — build the UI once and it is served
-automatically).
+### Local practice targets
 
-## Models & providers
+The `lab/` directory contains deliberately vulnerable applications intended for isolated local practice. They are designed to run on loopback interfaces. Use these fixtures to validate changes before considering any authorized engagement. Do not expose vulnerable lab services to public networks.
 
-**Default:** OpenRouter's free pool with live discovery and rotation — zero config.
+---
 
-**Per run, from the dashboard:** the launch form's MODEL PROVIDER section picks the
-backend (**OpenAI / Z.ai / Gemini / OpenRouter / Ollama / Groq / Anthropic** or *engine
-default*), the model (free text with per-provider presets — `glm-5.3`, `gpt-sol`,
-`gemini-argon`, …), an API key for the run, and an optional `base_url` override (vLLM /
-LM Studio / a private proxy). The typed key is a **run-scoped credential**: it travels
-in memory on that run's options and is resolved into that run's provider sessions at
-construction — never written to the process environment, engagement YAML, manifests,
-events, or logs, so concurrent runs with different keys cannot cross-use them. Omit the
-key to use preconfigured env credentials. The selection is materialized as an effective
-`engagement.yaml` inside the run dir and surfaced as an `llm.selected` event, so every
-artifact records the exact model config the run used. `GET /api/llm/providers` lists
-the supported kinds and whether each key env var is set (presence only).
+## Models and execution backends
 
-**Per engagement, in YAML:** route roles across providers with failover by adding a
-`providers:` block to the engagement's `llm:` section:
+The LLM gateway supports multiple provider types, including OpenRouter, OpenAI-compatible services, Anthropic, Gemini, Groq, Z.ai and Ollama. Provider choice is an implementation detail: the model proposes and reasons, while deterministic scope controls, budgets, approval gates and verification remain authoritative.
 
-```yaml
-llm:
-  providers:
-    - kind: openai          # shortcut: fills base_url + OPENAI_API_KEY
-      models_allow: [gpt-4.1-mini]
-      priority: 1
-    - kind: anthropic       # native /v1/messages translation
-      priority: 2
-    - kind: ollama          # local models, zero cost
-      base_url: http://127.0.0.1:11434/v1
-      priority: 3
-  role_models: {plan: "openai:gpt-4.1", poc: "anthropic:claude-sonnet-4-5"}
-```
+Ollama can be used for local model execution without a hosted API key. Not every local model supports reliable tool calling; use the provider preflight rather than assuming that a model discovered in a catalog can operate the tools.
 
-Candidates interleave round-robin by priority; two consecutive 429s demote a pair to the
-back of the queue. With no `providers:` block, behavior is byte-identical to the default.
+The engine can use:
 
-| Kind | Base URL (default) | Key env var |
-| --- | --- | --- |
-| `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
-| `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
-| `zai` | `https://api.z.ai/api/paas/v4` | `ZAI_API_KEY` |
-| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` |
-| `anthropic` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` |
-| `groq` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` |
-| `ollama` | `http://127.0.0.1:11434/v1` | — (local, no key) |
+- **Browser automation** for JavaScript-driven application behavior and interactive flows.
+- **HTTP/API tools** for direct, structured requests and response inspection.
+- **Kali-in-Docker** for specialist command-line tools when enabled and permitted by the engagement.
 
-Any OpenAI-compatible endpoint (vLLM, LM Studio, a proxy) works via a custom
-`base_url`.
+Kali is optional execution infrastructure. It is not a requirement to understand the project's architecture or its purpose.
 
-## Using Ollama (local models, no API key)
+---
 
-Both execution modes — classic run and adaptive mission — accept the same
-provider selection, and Ollama needs no key. Setup on the machine running the
-agent server (not the client browser — preflight and model traffic go
-agent-server → Ollama):
+## Run artifacts
+
+Each run writes its evidence and outputs to its run directory. Depending on the enabled capabilities, artifacts include:
+
+- `report.md` / `report.html` — assessment report
+- `findings.json` — candidate and verified findings
+- `audit.log.jsonl` — audit trail
+- `events.jsonl` — run events used by the dashboard
+- `traffic.jsonl` — recorded HTTP exchanges, with sensitive headers masked and bodies bounded by configuration
+- `inventory.json` — discovered attack-surface inventory
+- `attack_tree.json`, objective and mission artifacts — planning and execution state
+- LLM usage ledger — per-call token and cost accounting where pricing information is available
+
+Treat run directories as security-sensitive: they may contain application metadata and test evidence. Protect them with appropriate filesystem permissions and retention policies.
+
+---
+
+## Development and tests
+
+Install development dependencies:
 
 ```bash
-# 1. install and start Ollama (Linux; macOS/Windows: ollama.com/download)
-curl -fsSL https://ollama.com/install.sh | sh
-ollama serve                       # usually run as a service by the installer
-
-# 2. pull a TOOL-CAPABLE model — not every model supports tool calling
-ollama pull llama3.2               # 1B, needs ~4 GB RAM; tools: yes
-ollama pull qwen2.5:7b             # stronger, needs ~8 GB RAM; tools: yes
-ollama list                        # see what you actually have
-
-# 3. sanity-check the endpoint the engine uses (OpenAI-compatible, under /v1)
-curl -s http://127.0.0.1:11434/v1/models | jq '.data[].id'
+pip install -e ".[dev]"
 ```
 
-Then pick **Ollama (local, no key)** in the launch form's MODEL PROVIDER section,
-type or pick a model id, and press **PREFLIGHT** before launching. The preflight
-runs entirely on the agent server and verifies, in order:
-
-1. **reachable** — the agent server can open `GET /v1/models` on the endpoint;
-2. **model_found** — the endpoint's catalog actually serves that model id;
-3. **tool_call_ok** — a harmless synthetic request ("call `report_preflight_ok`")
-   comes back WITH a tool call — models without tool support fail here, stated
-   plainly instead of producing a mission that cannot drive any tools;
-4. **args_parsed** — the tool-call arguments parse as JSON (the same parse the
-   agent loop performs every turn).
-
-The preflight never contacts the engagement target and never executes offensive
-tools — its only traffic is agent server → LLM endpoint. Keep the two
-connectivity facts separate: **agent server → Ollama** (the preflight checks
-this) vs **agent sandbox/browser → authorized target** (the RoE firewall and
-scope guard check this). `GET /api/llm/models?provider=ollama` lists the live
-catalog for the launch form's suggestions.
-
-Choosing a local model vs a hosted one: local Ollama costs nothing and keeps
-engagement data on your machine, but small models reason and use tools far more
-weakly than hosted frontier models — expect more stalls, weaker multi-step
-exploit chains, and shorter useful contexts. The engine does NOT assume a model
-supports tools; the preflight and the gateway's empty-response rotation handle
-the ones that don't.
-
-**Container/localhost pitfalls** (the most common "unreachable" report): Ollama
-bound to `127.0.0.1` inside a container is NOT the host's Ollama. If the agent
-server runs in a container, use `host.docker.internal:11434` (Docker Desktop /
-Docker Engine ≥ 20.10 with host-gateway) or the host IP, and start Ollama with
-`OLLAMA_HOST=0.0.0.0` so it accepts those connections. Conversely, never expose
-Ollama to the public internet to "make it reachable" — the engine only ever
-needs to reach it from the agent server's own network position.
-
-Hardware: a 1B model wants ~4 GB free RAM, 7B ~8 GB, larger ones
-proportionally more; tool-calling quality generally tracks model size. There is
-no universal "every Ollama model works" claim — check the model's tool support
-with the preflight, and expect latency in seconds-to-tens-of-seconds per step
-rather than the sub-second streaming of hosted providers.
-
-## HTTP API
-
-Everything the dashboard does is plain HTTP (same origin):
+Run the Python suite:
 
 ```bash
-# classic run with an explicit provider/model choice
-curl -X POST localhost:8000/api/runs -H 'content-type: application/json' -d '{
-  "engagement_path": "/abs/path/to/engagement",
-  "objective": "Map the API surface and test authentication",
-  "multi_agent": true, "max_steps": 40,
-  "llm": {"provider": "zai", "model": "glm-5.3", "api_key": "..."}
-}'
-
-# adaptive mission (same llm contract; plan omitted = dynamic AttackTree frontier)
-curl -X POST localhost:8000/api/missions -H 'content-type: application/json' -d '{
-  "engagement_path": "/abs/path/to/engagement",
-  "objective": "Reach the admin console and prove data access",
-  "max_steps": 40,
-  "llm": {"provider": "ollama", "model": "llama3.2"}
-}'
-
-# preflight the selection BEFORE launching (server→endpoint only, never the target)
-curl -X POST localhost:8000/api/llm/preflight -H 'content-type: application/json' \
-  -d '{"provider": "ollama", "model": "llama3.2"}' | jq
-
-curl -s localhost:8000/api/runs | jq '.runs[0]'
-curl -s localhost:8000/api/missions | jq '.missions[0]'
-curl -s localhost:8000/api/missions/<id> | jq '{status, halt_reason, tasks}'
-curl -s localhost:8000/api/llm/providers | jq
-curl -s "localhost:8000/api/llm/models?provider=ollama" | jq '.models[:5]'
-curl -s localhost:8000/api/runs/<id>/events | jq '.events[-1]'
-curl -s localhost:8000/api/runs/<id>/traffic  | jq '.traffic[-1]'   # wire evidence
-curl -s localhost:8000/api/runs/<id>/inventory | jq '.summary'      # attack surface
+python -m pytest -q
 ```
 
-Full lifecycle: `POST /api/runs`, `GET /api/runs`, `GET /api/runs/{id}` (includes
-`driver`), `GET /api/runs/{id}/events`, `GET /api/runs/{id}/stream` (SSE), `GET
-/api/runs/{id}/approvals`, `POST /api/approvals/{id}`, `POST /api/runs/{id}/stop`,
-`GET /api/runs/{id}/report`, `GET /api/runs/{id}/traffic`, `GET
-/api/runs/{id}/inventory`, `POST /api/missions`, `GET /api/missions`,
-`GET /api/missions/{mission_id}`, `GET /api/llm/providers`,
-`POST /api/llm/preflight`, `GET /api/llm/models`, `GET /api/health`.
-The dashboard's run-detail route is `/runs?id={run_id}`.
-
-Mission lifecycle honesty: the mission record finalizes on EVERY exit path —
-objective achieved, budget/round-limit exhaustion (mission `halted`, run
-`completed`/`halted`), coordination fault (mission `failed`, run `error`), and a
-server restart reconciles artifacts left dangling "running" by the dead process
-at the next startup. A specialist task succeeding is never reported as the
-mission succeeding; findings are only `confirmed` through the independent
-verification pipeline.
-
-## Safety model: how "give it all of Kali" stays scoped
-
-When the agent can run arbitrary tools, you can't enforce scope by inspecting commands —
-so scope is enforced at the **network layer**:
-
-- **Sandbox egress firewall** — the Kali container runs `default-DROP` on OUTPUT; only
-  IPs/CIDRs derived from the RoE are reachable. The entrypoint installs the rules before
-  any tool runs and the container **refuses to start** if it can't (fail closed). An
-  egress self-test probes an address that must never be in scope (TEST-NET-1) and tears
-  the sandbox down if the probe succeeds — a "ready" log line alone is not trusted.
-- **No self-unlocking** — tools run as non-root, all capabilities dropped except
-  `NET_ADMIN`/`NET_RAW`, `no-new-privileges` set, and `kali_exec` refuses commands that
-  touch iptables/ipset/routing/`sudo`/namespaces.
-- **Browser scope interception** — every request the browser makes (page + every
-  subresource) is checked against the scope guard; out-of-scope requests are aborted.
-- **Approval gates** — destructive/DoS-shaped commands require an interactive "yes".
-- Plus a **rate limit + request budget**, an **append-only JSONL audit log**, and an
-  **engagement window** the agent won't run outside of.
-
-## What a run produces
-
-Everything lands in the run directory (`--out` / the server's `runs-root`):
-
-- `report.md` / `report.html`, `findings.json` — the deliverables
-- `audit.log.jsonl` — append-only audit trail of every action and decision
-- `events.jsonl` — the live telemetry the dashboard consumes (replay reads the same bytes)
-- `traffic.jsonl` — wire evidence of every in-scope exchange (credential headers masked
-  both ways, bodies truncated, droppable with `--no-traffic-bodies`)
-- `inventory.json` — attack-surface map (host → port → service/banner/title), built
-  passively from every response and actively by `surface_scan`
-- `engagement.yaml` (server-launched runs with a model override) — the exact model config
-  the run executed with
-- `attack_tree.json`, `objective.json`, mission/research journals — planning and swarm state
-
-## Repository layout
-
-```text
-redteam/
-  config.py          RoE + LLM config (OpenRouter default / multi-provider gateway) + sandbox
-  scope.py           ScopeGuard — SSRF-aware target boundary
-  ratelimit.py       Token-bucket limiter + request budget
-  audit.py           Append-only JSONL audit log
-  findings.py        Finding model + JSON store
-  report.py          Markdown + HTML report
-  agent.py           OpenAI-style tool-use loop
-  orchestrator.py    Multi-agent swarm: recon -> exploit -> verify -> access -> logic
-  run.py             execute_run() — the ONE run assembly line shared by CLI and API
-  cli.py             Terminal entrypoint: preflight, console output, interactive approvals
-  server.py          Headless control plane (FastAPI): run lifecycle, SSE, approvals,
-                     static dashboard hosting
-  events.py          EventBus + JSONL sink: the live telemetry the dashboard consumes
-  traffic.py         TrafficRecorder — per-run wire evidence, credentials masked
-  inventory.py       AssetInventory — attack-surface map built from every response
-  importers/assets.py  Asset-feed sync (CSV/JSON/JSONL) — fail-closed intersection with RoE
-  llm/               OpenRouter default, multi-provider gateway, role-routed failover
-  sandbox/           Kali container: egress firewall, self-test, lifecycle
-  tools/             kali_exec, browser_*, verification, probing and inspector tools
-  swarm/             Hypothesis registry + research forum (collective intelligence)
-  memory.py          ExperienceStore — persistent cross-run tradecraft lessons
-  memory_backend/    Semantic recall: local (zero deps) and HelixDB (Docker, opt-in)
-  reflection.py      LLM strategist self-critique between orchestrator rounds (re-rank only)
-  states.py / hands.py  Lifecycle registries and declared agent capabilities (introspectable)
-  attack_tree.py / bandit.py  Technique ranking + learned win rates across runs
-dashboard/           Next.js mission-control UI (static export, served by server.py)
-lab/                 Isolated, deliberately vulnerable practice targets (127.0.0.1)
-config/              engagement.example.yaml — the RoE template
-scripts/             Live-fire demos, smoke tests, lab helpers
-docs/                Design docs, ADRs, research notes
-tests/               pytest suite (CI runs `python -m pytest -q`)
-```
-
-## Optional capabilities (all degrade gracefully)
-
-| Capability | How | What it does |
-| --- | --- | --- |
-| Semantic memory | `--semantic-memory` (local) / `--helix-memory` (Docker) / `pip install -e ".[semantic-memory]"` | Cross-run recall by meaning, plus app-shape patterns ("two-step login", "sequential IDs") |
-| Strategist reflection | automatic in `--multi-agent` | A strong-role LLM re-ranks existing attack-tree techniques between rounds; it can never create targets or authorize gated actions |
-| Learned technique ranking | on by default (`bandit.py`) | Thompson-sampling bandit learns per-(technique, endpoint-shape) win rates across runs; persisted to `memory/bandit.json` |
-| Hypothesis registry | automatic in `--multi-agent` | The swarm shares research: atomic claims, leases, typed forum, duplicate matching; an observation is not a finding — only the verify pipeline confirms |
-| Asset-feed sync | `--asset-feed feeds.csv` | Seeds the inventory from ScopeSentry-style feeds; strictly intersected with the RoE — a feed can never widen scope |
-
-Design details: `docs/adr-001-collective-intelligence-foundation.md`,
-`docs/synthesis.md`, `GEN2-ARCHITECTURE.md`, `ROADMAP.md`.
-
-## Tests
+Run dashboard tests and type checks:
 
 ```bash
-pip install -e ".[dev]"   # once: adds pytest + httpx (testclient)
-python -m pytest -q       # full python suite (engine, server, credentials, …)
-
 npm --prefix dashboard install
-npm --prefix dashboard test           # dashboard component suite (vitest)
-cd dashboard && npx tsc --noEmit && cd ..   # dashboard type check
+npm --prefix dashboard test
+cd dashboard && npx tsc --noEmit
+```
 
-# browser E2E (drives a real FastAPI server + built UI through the full
-# operator workflow with a deterministic fake engine; needs chromium):
+For browser end-to-end tests, build the dashboard and install the Playwright browser first:
+
+```bash
 npm --prefix dashboard run build
 python -m pytest tests/test_dashboard_e2e.py -q
 ```
 
-## Notes & limits
+Benchmark runs require their corresponding local target infrastructure and should be treated separately from unit tests. Use only test-owned fixtures or explicitly authorized targets.
 
-- **Wildcard scope + sandbox:** the egress firewall opens by IP/CIDR and can't
-  pre-resolve `*.example.com`. To reach wildcard subdomains from Kali tools, also list
-  the covering CIDR in `scope.allowed_hosts`. The browser tool handles wildcards fine
-  (it checks each request's host by name).
-- **Free models vary:** not every free model supports tool calling; the router filters
-  for `supported_parameters: tools` and rotates on rate-limits/outages. Availability of
-  free models changes constantly — that's why discovery is live, not hardcoded.
-- **Add a tool** by implementing `schema()` + `run(ctx, ...)` in `redteam/tools/` and
-  registering it in `build_registry`; the capability ladder lives in
-  `docs/tool-integration-plan.md`, the phase inventory in `docs/tool-inventory.md`.
+---
+
+## Repository map
+
+```text
+redteam/
+  run.py             Shared run assembly and execution
+  cli.py             CLI entry point
+  server.py          API server and dashboard control plane
+  config.py          Engagement, RoE and provider configuration
+  scope.py           ScopeGuard and target boundary
+  orchestrator.py    Multi-agent assessment coordination
+  agent.py           LLM tool-use loop
+  knowledge.py       Knowledge graph
+  observations.py    Evidence-backed observations
+  recon_v2/          Structured reconnaissance and evidence
+  thesis.py          Attack-thesis generation
+  attack_tree.py     Candidate attack-path planning
+  findings.py        Finding model and storage
+  tools/             Browser, HTTP, verification and assessment tools
+  llm/               Provider gateway, preflight and usage accounting
+  sandbox/           Optional Kali Docker sandbox
+  bench/             Benchmark targets, runner and scoring
+dashboard/           Operator UI
+lab/                 Isolated vulnerable practice applications
+config/              Example engagement / RoE configuration
+scripts/             Evaluation, lab and operational scripts
+docs/                Architecture decisions, evidence and design notes
+tests/               Automated test suite
+```
+
+---
+
+## Project direction
+
+The current engineering priority is to strengthen the evidence-to-verification feedback loop:
+
+1. Improve paired benchmark coverage and reproducibility.
+2. Make runtime failures observable instead of silently degrading.
+3. Harden concurrent execution and durable evidence storage.
+4. Connect typed application context to hypothesis generation.
+5. Keep the operator surface aligned with the capabilities actually implemented.
+
+New abstractions should earn their place through measurable improvements in objective reach, false-positive rate, scope compliance, repeatability or cost.
+
+**The measure of progress is not more tools. It is more trustworthy security outcomes.**
+
+---
+
+## Safety and responsible use
+
+This project can generate traffic and perform security tests that may affect target systems. Before running it:
+
+- Obtain written authorization and define the exact target scope.
+- Use a test window and conservative request / time budgets.
+- Prefer isolated lab targets while developing or evaluating the engine.
+- Keep destructive tests and production-impacting actions behind explicit approval.
+- Stop immediately if the target, scope or authorization is unclear.
+- Protect credentials, run artifacts and reports as sensitive data.
+
+The operator is responsible for authorization and target selection. Technical scope controls are safeguards, not a substitute for permission.
